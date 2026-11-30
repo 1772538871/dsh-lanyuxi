@@ -2847,6 +2847,22 @@ export function apply(ctx, rawConfig) {
             return send(500, { ok: false, error: String(error?.message || error) })
           }
         }
+        if (url.pathname === "/lanyuxi/bili/avatar") {
+          // 头像由插件代取：面板是 127.0.0.1 同源页面，外链图片可能被 CSP 拦掉；
+          // 走这里既避开 CSP，也带上 Referer 绕过 B 站防盗链。
+          const src = String((bili.profile && bili.profile.avatar) || "")
+          if (!src) return send(404, { error: "还没有头像（先登录）" })
+          try {
+            const r2 = await fetch(src, { headers: { "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/" } })
+            if (!r2.ok) return send(502, { error: "B 站头像返回 " + r2.status })
+            const buf = Buffer.from(await r2.arrayBuffer())
+            const type = String(r2.headers.get("content-type") || "image/jpeg")
+            res.setHeader("cache-control", "max-age=600")
+            return send(200, buf, type)
+          } catch (error) {
+            return send(502, { error: "取头像失败：" + String(error?.message || error) })
+          }
+        }
         if (url.pathname === "/lanyuxi/bili/qr.svg") {
           if (!biliQr || !biliQr.url) return send(409, { error: "还没有二维码，先在面板点「扫码登录」" })
           try {

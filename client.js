@@ -904,7 +904,8 @@ window.__ModuleLoader__.load({
               const badge = pav.querySelector('.pbadge');
               pav.innerHTML = '';
               const img = document.createElement('img');
-              img.src = d.profile.avatar + '@80w_80h';
+              // 走插件代理（同源 + 带 Referer）：直接引 B 站外链会被面板 CSP 或防盗链拦掉，表现就是"头像没获取到"
+            img.src = '/lanyuxi/bili/avatar?t=' + Date.now();
               img.referrerPolicy = 'no-referrer';
               img.style.cssText = 'width:100%;height:100%;border-radius:10px;object-fit:cover;display:block';
               img.onerror = function () { pav.innerHTML = original; };
