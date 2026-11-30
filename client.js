@@ -771,16 +771,20 @@ window.__ModuleLoader__.load({
                 if (dead) { qrEnd(); return; }
                 if (!d || d.ok !== true || !d.url) throw new Error((d && d.error) || '没拿到二维码');
                 qrBusy('等待扫码…');
-                if (d.sentToQQ === false) {
-                  const a = document.createElement('a');
-                  a.href = String(d.url);
-                  a.target = '_blank';
-                  a.rel = 'noopener';
-                  a.textContent = String(d.url);
-                  qrSay('链接没发到 QQ（可能断线），请手动打开：', a);
-                } else {
-                  qrSay('已把登录链接发到你的 QQ，用手机点开确认；也可以手动复制：' + String(d.url).slice(0, 40) + '…');
-                }
+                // 直接把 url 渲染成二维码：手机扫它 = 打开那个登录链接（和 QQ 扫码一个体验）
+                const qrImg = document.createElement('img');
+                qrImg.src = '/lanyuxi/bili/qr.svg?k=' + encodeURIComponent(String(d.key || Date.now()));
+                qrImg.width = 180;
+                qrImg.height = 180;
+                qrImg.alt = 'B 站登录二维码';
+                qrImg.style.cssText = 'display:block;margin:8px 0;border-radius:8px;background:#fff';
+                const fallback = document.createElement('a');
+                fallback.href = String(d.url);
+                fallback.target = '_blank';
+                fallback.rel = 'noopener';
+                fallback.textContent = '二维码扫不动？点这里在浏览器打开';
+                fallback.style.cssText = 'font-size:12px';
+                qrSay('用手机扫码登录（3 分钟内有效）：', qrImg, fallback);
                 qrPoll(0);
               })
               .catch(function (e) {

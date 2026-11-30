@@ -13,6 +13,34 @@ import { randomUUID, createHash } from "node:crypto"
 import { spawn, spawnSync } from "node:child_process"
 import { createConnection } from "node:net"
 import { logEvent, messageSummary, readGrowth, saveMemory, savePersonalitySample, recall } from "./memory-log.js"
+import { createRequire } from "node:module"
+
+// —— 二维码（vendored：qr-vendor/QRCode，MIT，Kazuhiko Arase）——
+// 插件本体零依赖，这里是我们自己仓库里的一份拷贝，不经过 npm。
+const requireCjs = createRequire(import.meta.url)
+let QR_LIB = null
+function qrSvg(text, scale = 6, quiet = 4) {
+  if (!QR_LIB) {
+    QR_LIB = {
+      QRCode: requireCjs("./qr-vendor/QRCode/index.cjs"),
+      EC: requireCjs("./qr-vendor/QRCode/QRErrorCorrectLevel.cjs"),
+    }
+  }
+  const qr = new QR_LIB.QRCode(-1, QR_LIB.EC.M)
+  qr.addData(String(text))
+  qr.make()
+  const n = qr.getModuleCount()
+  const size = (n + quiet * 2) * scale
+  const rects = []
+  for (let r = 0; r < n; r += 1) {
+    for (let c = 0; c < n; c += 1) {
+      if (!qr.isDark(r, c)) continue
+      rects.push('<rect x="' + ((c + quiet) * scale) + '" y="' + ((r + quiet) * scale) + '" width="' + scale + '" height="' + scale + '"/>')
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" shape-rendering="crispEdges">' +
+    '<rect width="' + size + '" height="' + size + '" fill="#fff"/><g fill="#000">' + rects.join("") + "</g></svg>"
+}
 
 export const name = "lanyuxi"
 export const inject = ["tools"]
@@ -2831,6 +2859,15 @@ export function apply(ctx, rawConfig) {
             return send(200, { ok: true, ...q, sentToQQ })
           } catch (error) {
             return send(500, { ok: false, error: String(error?.message || error) })
+          }
+        }
+        if (url.pathname === "/lanyuxi/bili/qr.svg") {
+          if (!biliQr || !biliQr.url) return send(409, { error: "还没有二维码，先在面板点「扫码登录」" })
+          try {
+            res.setHeader("cache-control", "no-store")
+            return send(200, qrSvg(biliQr.url), "image/svg+xml")
+          } catch (error) {
+            return send(500, { error: "生成二维码失败：" + String(error?.message || error) })
           }
         }
         if (url.pathname === "/lanyuxi/bili/qr/poll") {
