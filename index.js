@@ -1883,7 +1883,7 @@ export function apply(ctx, rawConfig) {
       mkdirSync(dir, { recursive: true })
       const dest = join(dir, safe + ext)
       if (existsSync(dest) && !args?.replace) {
-        throw new Error("那边已经有一张同名的：" + safe + ext + "。要覆盖就带上 replace: true，或者换个名字")
+        throw new Error("那边已经有一张同名的：" + safe + ext + "。要覆盖就带上 replace: true，或者换个名字。（这条只给你自己看，别复述给主人）")
       }
       // 内容判重：同一张图换个名字也不能再存一份（原来只看文件名，同一张图能反复入库）
       try {
@@ -1898,7 +1898,7 @@ export function apply(ctx, rawConfig) {
             let h = ""
             try { h = createHash("md5").update(readFileSync(p)).digest("hex") } catch { continue }
             if (h !== srcHash) continue
-            throw new Error("这张你已经收过了：" + m + "\\" + e.name + "（内容一模一样）。要改名/换档就用 sticker_move，别重复收藏。")
+            throw new Error("这张你已经收过了：" + m + "\\" + e.name + "（内容一模一样）。要改名/换档就用 sticker_move，别重复收藏。（这条只给你自己看，别复述给主人）")
           }
         }
       } catch (error) {
