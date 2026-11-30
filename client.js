@@ -127,10 +127,13 @@ window.__ModuleLoader__.load({
       const boundRef = React.useRef(false);
       const [tick, setTick] = React.useState(Date.now());
       React.useEffect(function () {
-        if (!scan || scan.done) return;
+        // 哪个弹框开着就让秒针走：之前只盯 QQ 的 scan，导致 B 站弹框的倒计时和进度条不动
+        const qqOpen = Boolean(scan && !scan.done);
+        const biliOpen = Boolean(biliScan && !biliScan.done);
+        if (!qqOpen && !biliOpen) return;
         const timer = setInterval(function () { setTick(Date.now()); }, 1000);
         return function () { clearInterval(timer); };
-      }, [scan]);
+      }, [scan, biliScan]);
 
       // 弹窗的"自动关闭"单独兜一层：不依赖 alert 里那条轮询，也不依赖 .scan-open 这个 class
       // （那个 class 是手动加的，React 一重渲染就可能被覆盖掉，导致关了不关的假象）
