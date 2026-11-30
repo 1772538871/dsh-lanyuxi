@@ -109,6 +109,8 @@ window.__ModuleLoader__.load({
     function LanyuxiSettings() {
       const [tab, setTab] = React.useState('overview');
       const [scan, setScan] = React.useState(null);
+      // B 站扫码登录用独立弹框（和 QQ 那个一致的形态：说明 + 二维码 + 倒计时 + 刷新/关闭）
+      const [biliScan, setBiliScan] = React.useState(null);
       const [roll, setRoll] = React.useState({ percent: 50, backupHours: 24, backupEnabled: true, used: 0, limit: 0, segment: 0, echoSystemPrompt: false });
       React.useEffect(function () {
         let dead = false;
@@ -219,6 +221,51 @@ window.__ModuleLoader__.load({
           const t = document.getElementById('lyx-toast');
           if (t && t.parentNode) t.parentNode.removeChild(t);
         };
+      }, []);
+
+      React.useEffect(function () {
+        let stopped = false; let t1 = null; let t2 = null;
+        function open() {
+          setBiliScan({ open: true, key: '', url: '', status: '正在向 B 站要一张登录二维码…', expiresAt: Date.now() + 180000, done: false });
+          fetch('/lanyuxi/bili/qr', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (stopped) return;
+              if (!d || d.ok !== true || !d.key) throw new Error((d && d.error) || '拿不到二维码');
+              setBiliScan(function (prev) { return { ...(prev || {}), open: true, key: d.key, url: String(d.url || ''), status: '用手机扫码登录（B 站 App 或 QQ 都行）', expiresAt: Date.now() + 180000, done: false }; });
+              t1 = setTimeout(poll, 2500);
+            })
+            .catch(function (e) {
+              if (stopped) return;
+              const why = (e && e.message) ? e.message : '接口不可用';
+              setBiliScan(function (prev) { return { ...(prev || {}), open: true, status: '拿不到二维码：' + why, done: true }; });
+            });
+        }
+        function poll() {
+          if (stopped) return;
+          fetch('/lanyuxi/bili/qr/poll', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (stopped) return;
+              const s = String((d && d.status) || '');
+              if (s === 'ok') {
+                const nm = (d.profile && d.profile.name) || '已登录';
+                setBiliScan(function (prev) { return { ...(prev || {}), open: true, done: true, status: '登录成功：' + nm }; });
+                lyxToast('B 站登录成功：' + nm);
+                setTimeout(function () { window.dispatchEvent(new CustomEvent('lyx-refresh')); }, 300);
+                t2 = setTimeout(function () { setBiliScan(null); }, 1200);
+                return;
+              }
+              if (s === 'expired' || s === 'error') {
+                setBiliScan(function (prev) { return { ...(prev || {}), open: true, done: true, status: s === 'expired' ? '二维码过期了，点「换一张」' : ('B 站那边报错：' + (d.message || '')) }; });
+                return;
+              }
+              t1 = setTimeout(poll, 2500);
+            })
+            .catch(function () { if (!stopped) t1 = setTimeout(poll, 3000); });
+        }
+        window.addEventListener('lyx-bili-scan', open);
+        return function () { stopped = true; if (t1) clearTimeout(t1); if (t2) clearTimeout(t2); window.removeEventListener('lyx-bili-scan', open); };
       }, []);
 
       React.useEffect(function () {
@@ -473,6 +520,30 @@ window.__ModuleLoader__.load({
             scan.done
               ? h('button', { className: 'btn primary', onClick: function () { window.openNapcat(); } }, '打开 NapCat 面板')
               : null))) : null;
+
+      const biliRemain = biliScan && biliScan.expiresAt ? Math.max(0, biliScan.expiresAt - tick) : 0;
+      const biliMmss = String(Math.floor(biliRemain / 60000)).padStart(2, '0') + ':' + String(Math.floor((biliRemain % 60000) / 1000)).padStart(2, '0');
+      const biliPct = Math.max(0, Math.min(100, biliRemain / 1800));
+      const biliModal = biliScan ? h('div', { className: 'mask on' },
+        h('div', { className: 'modal' },
+          h('h2', null, 'B 站扫码登录'),
+          h('div', { className: 'm-sub' }, '拿手机扫这张码就行 —— 扫开就是 B 站官方登录页，确认一次，插件这边自动拿到登录信息'),
+          h('div', { className: 'qrwrap' },
+            h('div', { className: 'qrbox clickable', title: '点一下换一张', onClick: function () { window.dispatchEvent(new CustomEvent('lyx-bili-scan')); } },
+              biliScan.key
+                ? h('img', { src: '/lanyuxi/bili/qr.svg?k=' + encodeURIComponent(biliScan.key), width: 180, height: 180, alt: 'B 站登录二维码' })
+                : h('div', { style: { width: 180, height: 180, display: 'grid', placeItems: 'center', gap: 10 } },
+                    h('div', { className: 'lyx-spin' }),
+                    h('div', { style: { color: '#8b98a8', fontSize: 12, textAlign: 'center' } }, '正在生成二维码…'))),
+            h('div', { style: { marginTop: 8, color: '#8b98a8', fontSize: 12, textAlign: 'center' } }, '二维码过期或没反应？点二维码换一张')),
+          biliScan.done ? null : h('div', { className: 'mexp' },
+            h('div', { className: 'top' }, h('span', null, '当前二维码有效时间'), h('span', null, biliRemain > 0 ? biliMmss : '已失效 · 点二维码刷新')),
+            h('div', { className: 'bar' }, h('i', { style: { width: biliPct + '%' } }))),
+          h('div', { className: 'mstate' + (biliScan.done ? ' ok' : '') }, biliScan.status),
+          h('div', { className: 'mact' },
+            h('button', { className: 'btn', onClick: function () { setBiliScan(null); } }, '关闭'),
+            h('button', { className: 'btn primary', onClick: function () { window.dispatchEvent(new CustomEvent('lyx-bili-scan')); } }, '换一张'))))
+        : null;
 
       React.useEffect(function () {
         const rail = document.querySelector('.lyx-rail');
@@ -794,7 +865,13 @@ window.__ModuleLoader__.load({
                 lyxToast('扫码没跑通：' + why);
               });
           };
-          qrBtns.forEach(function (b) { b.onclick = startQr; });
+          // B 站登录走弹框（和 QQ 一致的形态）：按钮只负责把弹框叫出来
+          qrBtns.forEach(function (b) {
+            b.onclick = function () {
+              if (biliLogged) { startQr(); return; }   // 已登录时这颗是"退出登录"
+              window.dispatchEvent(new CustomEvent('lyx-bili-scan'));
+            };
+          });
         }
         function paint(d) {
           if (dead || !d) return;
@@ -857,61 +934,9 @@ window.__ModuleLoader__.load({
             }
           });
         }
-        // —— B 站二维码常驻：没登录就自动出码，过期自动换新的，登录成功后收起 ——
-        let qrOn = false; let autoQrTimer = null;
-        function showQr(key) {
-          if (!qrLine) return;
-          const img = document.createElement('img');
-          img.src = '/lanyuxi/bili/qr.svg?k=' + encodeURIComponent(String(key || Date.now()));
-          img.width = 170; img.height = 170; img.alt = 'B 站登录二维码';
-          img.style.cssText = 'display:block;margin:8px 0;border-radius:8px;background:#fff';
-          const tip = document.createElement('a');
-          tip.href = String((lastBiliUrl || ''));
-          tip.target = '_blank'; tip.rel = 'noopener';
-          tip.textContent = '二维码扫不动？点这里打开登录页';
-          tip.style.cssText = 'font-size:12px';
-          qrSay(img, tip);
-        }
-        let lastBiliUrl = '';
-        function wantQr() {
-          if (dead || qrOn || biliLogged) return;
-          qrOn = true;
-          fetch('/lanyuxi/bili/qr', { cache: 'no-store' })
-            .then(function (r) { return r.json(); })
-            .then(function (d) {
-              if (dead) return;
-              if (!d || d.ok !== true || !d.key) {
-                qrOn = false;
-                qrSay('还拿不到二维码，稍后自动重试…');
-                autoQrTimer = setTimeout(wantQr, 5000);
-                return;
-              }
-              lastBiliUrl = String(d.url || '');
-              showQr(d.key);
-              pollQr();
-            })
-            .catch(function () { qrOn = false; autoQrTimer = setTimeout(wantQr, 5000); });
-        }
-        function pollQr() {
-          if (dead || biliLogged) return;
-          autoQrTimer = setTimeout(function () {
-            if (dead || biliLogged) return;
-            fetch('/lanyuxi/bili/qr/poll', { cache: 'no-store' })
-              .then(function (r) { return r.json(); })
-              .then(function (d) {
-                if (dead) return;
-                const s = String((d && d.status) || '');
-                if (s === 'ok') { lyxToast('B 站已登录'); fetch('/lanyuxi/bili', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(paint).catch(function () {}); return; }
-                if (s === 'expired' || s === 'error') { qrOn = false; qrSay('二维码过期了，正在换一张…'); wantQr(); return; }
-                pollQr();
-              })
-              .catch(function () { pollQr(); });
-          }, 2500);
-        }
         fetch('/lanyuxi/bili', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
           paint(d);
-          if (!d || !d.loggedIn) wantQr();
-        }).catch(function () { wantQr(); });
+        }).catch(function () {});
         return function () { dead = true; qrStop(); if (qrTimer) clearTimeout(qrTimer); };
       }, [tab]);
 
@@ -1978,7 +2003,8 @@ window.__ModuleLoader__.load({
           tab === 'overview' ? rollBar : null,
           notice,
           h('div', { dangerouslySetInnerHTML: { __html: VIEWS[tab] || '' } })),
-        modal);
+        modal,
+        biliModal);
     }
 
     return {
