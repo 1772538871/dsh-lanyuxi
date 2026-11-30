@@ -717,7 +717,11 @@ window.__ModuleLoader__.load({
           else biliCard.appendChild(loginRow);
         }
         if (qrBtn) loginRow.appendChild(qrBtn);
-        qrBtns.slice(1).forEach(function (b) { b.style.display = 'none'; });  // 其余副本藏起来，避免一排三个按钮
+        // 卡片里多余的旧扫码按钮（原来指向 QQ 扫码弹框）直接移除：B 站登录只走自己的弹框
+        qrBtns.slice(1).forEach(function (b) {
+          b.removeAttribute('onclick');
+          if (b.parentNode) b.parentNode.removeChild(b);
+        });
         let biliLogged = false;
         function setLoginUi(logged) {
           biliLogged = Boolean(logged);
