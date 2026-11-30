@@ -2841,22 +2841,8 @@ export function apply(ctx, rawConfig) {
         if (url.pathname === "/lanyuxi/bili/qr") {
           try {
             const q = await biliQrGenerate()
-            // 顺手发到主人 QQ：手机上点开链接就能确认登录，不必再找第二台设备扫码
-            let sentToQQ = false
-            try {
-              const msg = "【B站登录】" + q.url + "\n（用手机点开这个链接确认登录；约 3 分钟有效。面板里也在等结果。）"
-              await dispatchOutbound({
-                type: "private",
-                id: config.ownerQq,
-                chatKey: "private:" + config.ownerQq,
-                parts: [{ type: "text", data: { text: msg } }],
-                text: msg,
-              })
-              sentToQQ = true
-            } catch (error) {
-              diag.biliQrSendError = String(error)
-            }
-            return send(200, { ok: true, ...q, sentToQQ })
+            // 面板里点出来的码只给面板用：不再往 QQ 发消息（主人明确要求）
+            return send(200, { ok: true, ...q })
           } catch (error) {
             return send(500, { ok: false, error: String(error?.message || error) })
           }

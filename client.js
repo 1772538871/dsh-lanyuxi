@@ -857,8 +857,62 @@ window.__ModuleLoader__.load({
             }
           });
         }
-        fetch('/lanyuxi/bili', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(paint).catch(function () {});
-        return function () { dead = true; qrStop(); };
+        // —— B 站二维码常驻：没登录就自动出码，过期自动换新的，登录成功后收起 ——
+        let qrOn = false; let autoQrTimer = null;
+        function showQr(key) {
+          if (!qrLine) return;
+          const img = document.createElement('img');
+          img.src = '/lanyuxi/bili/qr.svg?k=' + encodeURIComponent(String(key || Date.now()));
+          img.width = 170; img.height = 170; img.alt = 'B 站登录二维码';
+          img.style.cssText = 'display:block;margin:8px 0;border-radius:8px;background:#fff';
+          const tip = document.createElement('a');
+          tip.href = String((lastBiliUrl || ''));
+          tip.target = '_blank'; tip.rel = 'noopener';
+          tip.textContent = '二维码扫不动？点这里打开登录页';
+          tip.style.cssText = 'font-size:12px';
+          qrSay(img, tip);
+        }
+        let lastBiliUrl = '';
+        function wantQr() {
+          if (dead || qrOn || biliLogged) return;
+          qrOn = true;
+          fetch('/lanyuxi/bili/qr', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+              if (dead) return;
+              if (!d || d.ok !== true || !d.key) {
+                qrOn = false;
+                qrSay('还拿不到二维码，稍后自动重试…');
+                autoQrTimer = setTimeout(wantQr, 5000);
+                return;
+              }
+              lastBiliUrl = String(d.url || '');
+              showQr(d.key);
+              pollQr();
+            })
+            .catch(function () { qrOn = false; autoQrTimer = setTimeout(wantQr, 5000); });
+        }
+        function pollQr() {
+          if (dead || biliLogged) return;
+          autoQrTimer = setTimeout(function () {
+            if (dead || biliLogged) return;
+            fetch('/lanyuxi/bili/qr/poll', { cache: 'no-store' })
+              .then(function (r) { return r.json(); })
+              .then(function (d) {
+                if (dead) return;
+                const s = String((d && d.status) || '');
+                if (s === 'ok') { lyxToast('B 站已登录'); fetch('/lanyuxi/bili', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(paint).catch(function () {}); return; }
+                if (s === 'expired' || s === 'error') { qrOn = false; qrSay('二维码过期了，正在换一张…'); wantQr(); return; }
+                pollQr();
+              })
+              .catch(function () { pollQr(); });
+          }, 2500);
+        }
+        fetch('/lanyuxi/bili', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+          paint(d);
+          if (!d || !d.loggedIn) wantQr();
+        }).catch(function () { wantQr(); });
+        return function () { dead = true; qrStop(); if (qrTimer) clearTimeout(qrTimer); };
       }, [tab]);
 
       // —— 全局：所有页面里的三张平台卡片都按真实数据刷新 ——
