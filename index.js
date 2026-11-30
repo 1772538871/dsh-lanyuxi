@@ -1885,6 +1885,26 @@ export function apply(ctx, rawConfig) {
       if (existsSync(dest) && !args?.replace) {
         throw new Error("那边已经有一张同名的：" + safe + ext + "。要覆盖就带上 replace: true，或者换个名字")
       }
+      // 内容判重：同一张图换个名字也不能再存一份（原来只看文件名，同一张图能反复入库）
+      try {
+        const srcHash = createHash("md5").update(readFileSync(src)).digest("hex")
+        for (const m of ["happy", "speechless", "coy", "fierce"]) {
+          const d = join(home, "stickers", m)
+          if (!existsSync(d)) continue
+          for (const e of readdirSync(d, { withFileTypes: true })) {
+            if (!e.isFile()) continue
+            const p = join(d, e.name)
+            if (p.toLowerCase() === dest.toLowerCase()) continue
+            let h = ""
+            try { h = createHash("md5").update(readFileSync(p)).digest("hex") } catch { continue }
+            if (h !== srcHash) continue
+            throw new Error("这张你已经收过了：" + m + "\\" + e.name + "（内容一模一样）。要改名/换档就用 sticker_move，别重复收藏。")
+          }
+        }
+      } catch (error) {
+        if (String(error?.message || "").startsWith("这张你已经收过了")) throw error
+        diag.stickerDedupeError = String(error)
+      }
       // 旋转/翻转：交给插件自己做（Node 没有内置图像库，用 Windows 自带的 System.Drawing）。
       // 这样她不必用 pwsh 去改文件，也就不会触发"要你定一下"的审批。
       const transform = String(args?.transform || "none")
