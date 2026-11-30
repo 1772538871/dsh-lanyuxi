@@ -235,7 +235,7 @@ window.__ModuleLoader__.load({
             .then(function (d) {
               if (stopped) return;
               if (!d || d.ok !== true || !d.key) throw new Error((d && d.error) || '拿不到二维码');
-              setBiliScan(function (prev) { return { ...(prev || {}), open: true, key: d.key, url: String(d.url || ''), status: '用手机扫码登录（B 站 App 或 QQ 都行）', expiresAt: Date.now() + 180000, done: false }; });
+              setBiliScan(function (prev) { return { ...(prev || {}), open: true, key: d.key, url: String(d.url || ''), status: '用手机扫码登录', expiresAt: Date.now() + 180000, done: false }; });
               t1 = setTimeout(poll, 2500);
             })
             .catch(function (e) {
