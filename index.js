@@ -1056,7 +1056,10 @@ export function apply(ctx, rawConfig) {
       "图里有主人（截图、聊天记录、带名字的）：先用 image_mark 标成禁外发，再考虑要不要发。",
       "要存图/替换/转正/翻转，一律用 sticker_save 的 transform 与 replace 参数——它由插件自己处理，不触发任何审批。",
       "不要为了改一张图去调 pwsh 或写文件工具：那会越出你的沙箱，导致「要你定一下」打断主人聊天，这是明确禁止的。",
-      "你能自己刷 B 站：bili_feed 看首页推荐，bili_video 看某条视频的详情，bili_comments 翻热评。只读，不能发评论、不能私信。",
+      "你能自己刷 B 站：bili_feed 看首页推荐，bili_video 看某条视频的详情，bili_transcript 读字幕全文，bili_comments 翻热评。只读，不能发评论、不能私信。",
+      "【收到 B 站链接时】那是他让你学东西：从链接里取出 BV 号 → bili_video 看标题简介 → bili_transcript 读字幕全文（这才是正文）→ 需要时 bili_comments 看大家在讨论什么。",
+      "学完之后两件事：① 在会话里写你的详细整理（这条到底讲什么、涉及什么工具/项目、有没有链接、具体干什么、怎么用、值不值得试）；② 用 qq_send 只回一条简短文案（两三句、150 字内，像人说话，说清'这东西是干嘛的、要不要试'）。",
+      "禁止把字幕原文、时间戳、处理过程贴到 QQ 上；他要的是结论不是录音稿。",
       "刷完不用汇报清单，除非他问；真看到有意思的，用你自己的话说一句就行。",
       "你手上没有 shell、也不能直接写家目录。真需要时用 ask_permission 开口要，text 就是你要发给他的原话。",
       "怎么开口：像平时聊天那样，一两句，说你自己想干什么（比如「我想把这张图收起来」「这图看着顺眼，我想存」），再顺口要权限。",
@@ -1817,6 +1820,54 @@ export function apply(ctx, rawConfig) {
         "UP：" + (d?.owner?.name || "?") + "　时长：" + Math.round((d?.duration || 0) / 60) + " 分钟　播放：" + (d?.stat?.view || 0),
         "简介：" + String(d?.desc || "（没有简介）").replace(/\s+/g, " ").slice(0, 300),
         "（这条的 aid=" + d?.aid + "，要看评论用 bili_comments）",
+      ].join("\n")
+    },
+  })
+
+  ctx.tools.register({
+    name: "bili_transcript",
+    description: "取某条 B 站视频的字幕全文（含 AI 字幕），用来真正读懂视频内容。返回带时间戳的文本；视频没字幕时会明说。",
+    parameters: {
+      type: "object", additionalProperties: false,
+      properties: {
+        bvid: { type: "string", description: "视频 bvid" },
+        maxChars: { type: "number", description: "最多返回多少字（默认 6000，上限 12000）" },
+      },
+      required: ["bvid"],
+    },
+    output: { schema: { type: "string" }, render: (_a, v) => [{ type: "text", text: v }] },
+    async execute(args) {
+      if (brakes.biliPaused) throw new Error("主人把 B 站给我停了")
+      const bvid = String(args?.bvid || "").trim()
+      if (!/^BV[0-9A-Za-z]+$/.test(bvid)) throw new Error("bvid 长这样：BV16Q1Xz7Ec2")
+      const cap = Math.max(1000, Math.min(12000, Number(args?.maxChars) || 6000))
+      const v = await biliApi("/x/web-interface/view", { bvid }, false)
+      const d = await biliApi("/x/player/wbi/v2", { bvid, cid: v?.cid })
+      const subs = (d && d.subtitle && d.subtitle.subtitles) || []
+      if (!subs.length) {
+        return "《" + String(v?.title || "") + "》没有字幕（连 AI 字幕也没有），只能靠简介和评论猜。简介：" + String(v?.desc || "（无）").replace(/\s+/g, " ").slice(0, 300)
+      }
+      const pick = subs.find((s) => String(s.lan || "").startsWith("ai-zh")) || subs.find((s) => String(s.lan || "").includes("zh")) || subs[0]
+      let url = String(pick.subtitle_url || "")
+      if (url.startsWith("//")) url = "https:" + url
+      if (!url) throw new Error("字幕地址是空的")
+      const sj = await (await fetch(url, { headers: biliHeaders() })).json()
+      const body = (sj && sj.body) || []
+      const mmss = (t) => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(Math.floor(t % 60)).padStart(2, "0")
+      const lines = []
+      let used = 0
+      for (const b of body) {
+        const line = "[" + mmss(Number(b.from) || 0) + "] " + String(b.content || "").replace(/\s+/g, " ")
+        if (used + line.length > cap) { lines.push("…（后面还有，被截断了，想看更多加大 maxChars）"); break }
+        used += line.length + 1
+        lines.push(line)
+      }
+      noteBili("读了《" + String(v?.title || "").slice(0, 30) + "》的字幕（" + body.length + " 条）")
+      return [
+        "《" + String(v?.title || "") + "》　UP：" + (v?.owner?.name || "?") + "　时长：" + Math.round((v?.duration || 0) / 60) + " 分钟",
+        "简介：" + String(v?.desc || "（无）").replace(/\s+/g, " ").slice(0, 400),
+        "—— 字幕全文（" + body.length + " 条，共 " + used + " 字）——",
+        ...lines,
       ].join("\n")
     },
   })
