@@ -1056,6 +1056,8 @@ export function apply(ctx, rawConfig) {
       "图里有主人（截图、聊天记录、带名字的）：先用 image_mark 标成禁外发，再考虑要不要发。",
       "要存图/替换/转正/翻转，一律用 sticker_save 的 transform 与 replace 参数——它由插件自己处理，不触发任何审批。",
       "不要为了改一张图去调 pwsh 或写文件工具：那会越出你的沙箱，导致「要你定一下」打断主人聊天，这是明确禁止的。",
+      "你能自己刷 B 站：bili_feed 看首页推荐，bili_video 看某条视频的详情，bili_comments 翻热评。只读，不能发评论、不能私信。",
+      "刷完不用汇报清单，除非他问；真看到有意思的，用你自己的话说一句就行。",
       "你手上没有 shell、也不能直接写家目录。真需要时用 ask_permission 开口要，text 就是你要发给他的原话。",
       "怎么开口：像平时聊天那样，一两句，说你自己想干什么（比如「我想把这张图收起来」「这图看着顺眼，我想存」），再顺口要权限。",
       "禁止写成通知/工单：不要「理由：」「回『开』= 允许」这种格式，不要括号补充说明，不要罗列规则。他不会因为你没解释规则就不懂。",
@@ -1774,6 +1776,77 @@ export function apply(ctx, rawConfig) {
   const PERM_CN = { shell: "跑命令（shell / pwsh）", homeWrite: "写她的家目录（lanyuxi-home）" }
   let pendingPerm = null
 
+  // —— 她能用的工具：刷 B 站（只读） ——
+  ctx.tools.register({
+    name: "bili_feed",
+    description: "看 B 站首页推荐。返回若干条视频的标题、UP 主、bvid。想细看某条就用 bili_video / bili_comments。",
+    parameters: {
+      type: "object", additionalProperties: false,
+      properties: { n: { type: "number", description: "要几条（1~12，默认 8）" } },
+    },
+    output: { schema: { type: "string" }, render: (_a, v) => [{ type: "text", text: v }] },
+    async execute(args) {
+      if (brakes.biliPaused) throw new Error("主人把 B 站给我停了（面板「权限与刹车」里可以恢复）")
+      const n = Math.max(1, Math.min(12, Number(args?.n) || 8))
+      const d = await biliApi("/x/web-interface/wbi/index/top/feed/rcmd", { ps: n, fresh_type: 3, feed_version: "V8", homepage_ver: 1 })
+      const items = (d?.item || []).filter((x) => x && x.bvid)
+      if (!items.length) return "首页这次没给到视频（可能都被过滤了），过会儿再看"
+      diag.biliFeedAt = Date.now()
+      noteBili("刷 B 站首页推荐，" + items.length + " 条")
+      return items.map((it, i) => (i + 1) + ". 《" + String(it.title || "").slice(0, 60) + "》 UP:" + (it.owner?.name || "?") + " · bvid=" + it.bvid + " · " + Math.round((it.duration || 0) / 60) + " 分钟").join("\n")
+    },
+  })
+
+  ctx.tools.register({
+    name: "bili_video",
+    description: "看某一条 B 站视频的详情：标题、UP 主、时长、简介（bvid 从 bili_feed 里拿）。",
+    parameters: {
+      type: "object", additionalProperties: false,
+      properties: { bvid: { type: "string", description: "例如 BV16Q1Xz7Ec2" } },
+      required: ["bvid"],
+    },
+    output: { schema: { type: "string" }, render: (_a, v) => [{ type: "text", text: v }] },
+    async execute(args) {
+      if (brakes.biliPaused) throw new Error("主人把 B 站给我停了")
+      const bvid = String(args?.bvid || "").trim()
+      if (!/^BV[0-9A-Za-z]+$/.test(bvid)) throw new Error("bvid 长这样：BV16Q1Xz7Ec2")
+      const d = await biliApi("/x/web-interface/view", { bvid }, false)
+      noteBili("在 B 站看了《" + String(d?.title || "").slice(0, 40) + "》")
+      return [
+        "《" + String(d?.title || "") + "》",
+        "UP：" + (d?.owner?.name || "?") + "　时长：" + Math.round((d?.duration || 0) / 60) + " 分钟　播放：" + (d?.stat?.view || 0),
+        "简介：" + String(d?.desc || "（没有简介）").replace(/\s+/g, " ").slice(0, 300),
+        "（这条的 aid=" + d?.aid + "，要看评论用 bili_comments）",
+      ].join("\n")
+    },
+  })
+
+  ctx.tools.register({
+    name: "bili_comments",
+    description: "翻某条 B 站视频的热评（按点赞排序）。只读，不回复。",
+    parameters: {
+      type: "object", additionalProperties: false,
+      properties: {
+        bvid: { type: "string", description: "视频 bvid" },
+        n: { type: "number", description: "要几条（1~20，默认 10）" },
+      },
+      required: ["bvid"],
+    },
+    output: { schema: { type: "string" }, render: (_a, v) => [{ type: "text", text: v }] },
+    async execute(args) {
+      if (brakes.biliPaused) throw new Error("主人把 B 站给我停了")
+      const bvid = String(args?.bvid || "").trim()
+      if (!/^BV[0-9A-Za-z]+$/.test(bvid)) throw new Error("bvid 长这样：BV16Q1Xz7Ec2")
+      const n = Math.max(1, Math.min(20, Number(args?.n) || 10))
+      const info = await biliApi("/x/web-interface/view", { bvid }, false)
+      const d = await biliApi("/x/v2/reply", { type: 1, oid: info.aid, sort: 2, ps: n, pn: 1 }, false)
+      const rows = (d?.replies || []).slice(0, n)
+      if (!rows.length) return "这条还没人评论"
+      noteBili("翻了《" + String(info?.title || "").slice(0, 30) + "》的评论")
+      return rows.map((r, i) => (i + 1) + ". " + String(r?.member?.uname || "?") + "：" + String(r?.content?.message || "").replace(/\s+/g, " ").slice(0, 80) + "（赞 " + (r?.like || 0) + "）").join("\n")
+    },
+  })
+
   ctx.tools.register({
     name: "ask_permission",
     description:
@@ -2491,6 +2564,57 @@ export function apply(ctx, rawConfig) {
     return { status, code, message: json?.data?.message || json?.message || "" }
   }
 
+  // —— B 站业务（只读）：WBI 签名 + 推荐流 / 视频详情 / 热评。写操作（发评论）暂不接 ——
+  const WBI_TAB = [46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52]
+  let wbiCache = { at: 0, imgKey: "", subKey: "" }
+  let biliCooldownUntil = 0
+  const biliHeaders = () => ({ "User-Agent": BILI_UA, Referer: "https://www.bilibili.com/", Cookie: bili.cookie })
+  const biliMixin = (orig) => WBI_TAB.map((i) => orig[i]).join("").slice(0, 32)
+  async function biliWbiKeys(force) {
+    if (!force && wbiCache.imgKey && Date.now() - wbiCache.at < 3600000) return wbiCache
+    const res = await fetch("https://api.bilibili.com/x/web-interface/nav", { headers: biliHeaders() })
+    const j = await res.json()
+    const img = (j && j.data && j.data.wbi_img && j.data.wbi_img.img_url) || ""
+    const sub = (j && j.data && j.data.wbi_img && j.data.wbi_img.sub_url) || ""
+    if (!img || !sub) throw new Error("拿不到 WBI 密钥（可能未登录或被风控）")
+    const base = (u) => u.slice(u.lastIndexOf("/") + 1).split(".")[0]
+    wbiCache = { at: Date.now(), imgKey: base(img), subKey: base(sub) }
+    return wbiCache
+  }
+  function biliSign(params, imgKey, subKey) {
+    const p = { ...params, wts: Math.round(Date.now() / 1000) }
+    const q = Object.keys(p).sort().map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(p[k]).replace(/[!'()*]/g, ""))).join("&")
+    return q + "&w_rid=" + createHash("md5").update(q + biliMixin(imgKey + subKey)).digest("hex")
+  }
+  async function biliApi(pathUrl, params = {}, signIt = true) {
+    if (!bili.cookie) throw new Error("还没登录 B 站")
+    if (Date.now() < biliCooldownUntil) {
+      const left = Math.ceil((biliCooldownUntil - Date.now()) / 60000)
+      throw new Error("B 站风控冷却中，还要等 " + left + " 分钟（别连续请求）")
+    }
+    let qs = ""
+    if (signIt) {
+      const k = await biliWbiKeys()
+      qs = biliSign(params, k.imgKey, k.subKey)
+    } else {
+      qs = new URLSearchParams(Object.entries(params).map(([k2, v]) => [k2, String(v)])).toString()
+    }
+    const res = await fetch("https://api.bilibili.com" + pathUrl + (qs ? "?" + qs : ""), { headers: biliHeaders() })
+    if (res.status === 412) {
+      biliCooldownUntil = Date.now() + 10 * 60000
+      diag.bili412 = (diag.bili412 || 0) + 1
+      throw new Error("B 站风控（412）：我先歇十分钟，别连着请求")
+    }
+    if (!res.ok) throw new Error("B 站接口 HTTP " + res.status)
+    const j = await res.json()
+    if (j.code !== 0) throw new Error("B 站返回 " + j.code + "：" + (j.message || "未知原因"))
+    return j.data
+  }
+  /** 她刷 B 站时记一笔，进时间线 */
+  function noteBili(what) {
+    try { logEvent(config.homeDir || "E:\\dsh-foundry\\lanyuxi-home", { kind: "action", platform: "local", who: "她", perms: "system", summary: what }) } catch {}
+  }
+
   async function biliNav() {
     if (!bili.cookie) return null
     try {
@@ -2846,6 +2970,27 @@ export function apply(ctx, rawConfig) {
           } catch (error) {
             return send(500, { ok: false, error: String(error?.message || error) })
           }
+        }
+        // 自验用：直接跑插件侧的 B 站只读实现（和她的工具走同一套代码）
+        if (url.pathname === "/lanyuxi/bili/selftest") {
+          const out = { at: Date.now() }
+          try {
+            const d = await biliApi("/x/web-interface/wbi/index/top/feed/rcmd", { ps: 3, fresh_type: 3, feed_version: "V8", homepage_ver: 1 })
+            const items = (d?.item || []).filter((x) => x && x.bvid)
+            out.feed = items.slice(0, 3).map((it) => ({ title: String(it.title || "").slice(0, 40), up: it.owner?.name, bvid: it.bvid }))
+            if (items[0]) {
+              const v = await biliApi("/x/web-interface/view", { bvid: items[0].bvid }, false)
+              out.video = { title: String(v?.title || "").slice(0, 40), aid: v?.aid, dur: v?.duration }
+              const c = await biliApi("/x/v2/reply", { type: 1, oid: v.aid, sort: 2, ps: 3, pn: 1 }, false)
+              out.comments = (c?.replies || []).slice(0, 3).map((r) => ({ u: r?.member?.uname, m: String(r?.content?.message || "").slice(0, 30), like: r?.like }))
+            }
+            out.ok = true
+          } catch (error) {
+            out.ok = false
+            out.error = String(error?.message || error)
+            out.cooldownUntil = biliCooldownUntil || 0
+          }
+          return send(out.ok ? 200 : 500, out)
         }
         if (url.pathname === "/lanyuxi/bili/avatar") {
           // 头像由插件代取：面板是 127.0.0.1 同源页面，外链图片可能被 CSP 拦掉；
